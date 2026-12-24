@@ -253,5 +253,103 @@ progress.style.backgroundRepeat = 'no-repeat';
 }
 setInterval(refresh,1000);
 </script>
+<script>
+const packSelect = el('category');
+const packBox = document.createElement('div');
+packBox.style.textAlign = 'right';
+packBox.innerHTML = '<h3>اختر الباقات 🎮</h3>';
+
+for (const option of packSelect.options) {
+ const label = document.createElement('label');
+ label.style.cssText =
+ 'display:flex;align-items:center;gap:12px;padding:8px';
+ const check = document.createElement('input');
+ check.type = 'checkbox';
+ check.value = option.value;
+ check.checked = option.value === 'mix';
+ check.style.cssText = 'width:22px;height:22px;margin:0';
+ label.append(check, option.textContent);
+ packBox.appendChild(label);
+
+ check.onchange = () => {
+  const boxes = packBox.querySelectorAll('input');
+  if(check.value === 'mix' && check.checked){
+   boxes.forEach(b => b.checked = b === check);
+  }else if(check.checked){
+   boxes[0].checked = false;
+  }
+ };
+}
+
+packSelect.before(packBox);
+packSelect.hidden = true;
+
+create = async function(single){
+ try{
+  const n = name();
+  const categories = Array.from(
+   packBox.querySelectorAll('input:checked')
+  ).map(b => b.value);
+
+  if(!categories.length)
+   throw new Error('اختر باقة واحدة على الأقل');
+
+  await login();
+
+  room = await rpc('create_room',{
+   p_nickname:n,
+   p_avatar:el('avatar').value,
+   p_category:categories[0]
+  });
+
+  await rpc('set_room_categories',{
+   p_code:room,
+   p_categories:categories
+  });
+
+  solo = single;
+  openRoom();
+  if(solo) await startGame();
+ }catch(e){msg(e.message)}
+};
+
+const statsButton = document.createElement('button');
+statsButton.textContent = '⚙️ إحصائيات الباقات';
+
+const statsPanel = document.createElement('div');
+statsPanel.hidden = true;
+
+el('home').append(statsButton,statsPanel);
+
+statsButton.onclick = async () => {
+ if(!statsPanel.hidden){
+  statsPanel.hidden = true;
+  return;
+ }
+ try{
+  await login();
+  const rows = await rpc('get_pack_stats',{});
+  statsPanel.replaceChildren();
+
+  for(const r of rows){
+   const option = Array.from(packSelect.options)
+    .find(o => o.value === r.category);
+
+   const box = document.createElement('div');
+   box.style.cssText =
+   'background:#203957;padding:12px;margin:8px 0;border-radius:12px';
+
+   box.textContent =
+    (option ? option.textContent : r.category)
+    + ' | الكلي: ' + r.total
+    + ' | المستخدم: ' + r.used
+    + ' | المتبقي: ' + r.remaining;
+
+   statsPanel.appendChild(box);
+  }
+  statsPanel.hidden = false;
+ }catch(e){msg(e.message)}
+};
+</script>
 </body>
 </html>
