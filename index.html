@@ -56,7 +56,8 @@ input,select{background:#203957;color:white}
 <div id="timer"></div>
 <h2 id="question"></h2>
 <div id="options"></div>
-<button id="next" onclick="advance()" hidden>السؤال التالي</button>
+<div style="margin-top:35px;border-top:1px solid #38bdf8;padding-top:20px"></div>
+ <button id="next" onclick="advance()" hidden>السؤال التالي</button>
 <button onclick="location.reload()">العودة للرئيسية</button>
 </section>
 <p id="message"></p>
@@ -162,6 +163,25 @@ async function answer(option){
    p_question_index:state.question_index
   });
   msg(points>0?'ممتاز من شنتر! ⚡ +'+points:'معوض يا بطل');
+  const pop = document.createElement('div');
+pop.textContent = points > 0 ? '🎉 +' + points + ' ⚡' : '❤️ معوض يا بطل';
+pop.style.cssText = 'position:fixed;top:35%;left:50%;transform:translateX(-50%);font-size:36px;font-weight:bold;color:#fff;background:#102544;padding:20px;border-radius:20px;z-index:9999;pointer-events:none;white-space:nowrap';
+document.body.appendChild(pop);
+pop.animate([
+  {opacity:0,scale:0.5},
+  {opacity:1,scale:1.2},
+  {opacity:1,scale:1},
+  {opacity:0,translate:'0 -100px'}
+],{duration:1800});
+setTimeout(()=>pop.remove(),1800);
+  if ('speechSynthesis' in window) {
+  const voice = new SpeechSynthesisUtterance(
+    points > 0 ? 'أوبااا! ممتاز من شنتر' : 'معوض يا بطل'
+  );
+  voice.lang = 'ar';
+  voice.rate = 1.1;
+  speechSynthesis.speak(voice);
+}
  }catch(e){answered=false;msg(e.message)}
  finally{busy=false}
 }
@@ -205,6 +225,17 @@ async function refresh(){
     (Date.parse(state.deadline)-Date.parse(state.server_time))/1000
    ));
    el('timer').textContent=seconds;
+   el('timer').style.color = seconds <= 5 ? '#ff4444' : '#38bdf8';
+el('timer').style.fontSize = '32px';
+el('timer').style.fontWeight = 'bold';
+el('timer').style.textShadow = seconds <= 5 ? '0 0 15px red' : 'none';
+   const progress = el('round');
+const percent = ((state.question_index + 1) / state.total_questions) * 100;
+progress.style.paddingBottom = '15px';
+progress.style.backgroundImage = 'linear-gradient(to right,#38bdf8 ' + percent + '%,#243650 ' + percent + '%)';
+progress.style.backgroundSize = '100% 6px';
+progress.style.backgroundPosition = 'bottom';
+progress.style.backgroundRepeat = 'no-repeat';
    el('question').textContent=state.question.question;
    state.question.options.forEach((option,i)=>{
     const b=document.createElement('button');
