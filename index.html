@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#08152d">
+<title>شنتر جيم</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#08152d;color:white;font-family:Arial,sans-serif;text-align:center}
+main{max-width:480px;margin:auto;padding:24px}
+h1{color:#38bdf8;font-size:42px}
+.panel{background:#142744;padding:20px;border-radius:22px;margin:15px 0}
+button,input,select{width:100%;padding:15px;margin:7px 0;border-radius:12px;font-size:18px;border:0}
+button{background:#38bdf8;color:#08152d;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.45}
+input,select{background:#203957;color:white}
+#timer{font-size:36px;color:#38bdf8}
+#message{color:#fbbf24}
+</style>
+</head>
+<body>
+<main>
+<h1>شنتر جيم ⚡</h1>
+<p>تحدَّ أصدقاءك وعائلتك</p>
+
+<section id="home" class="panel">
+<input id="nickname" placeholder="اسم اللاعب" maxlength="24">
+<select id="avatar">
+<option>🦅</option><option>👑</option>
+<option>⚡</option><option>🔥</option>
+<option>⭐</option><option>🛡️</option>
+</select>
+<select id="category">
+<option value="mix">خلطة شنتر</option>
+<option value="space">الفضاء</option>
+<option value="science">العلوم</option>
+<option value="geography">الجغرافيا</option>
+<option value="arabic">العربي</option>
+<option value="english">الإنجليزي</option>
+<option value="general">معلومات عامة</option>
+<option value="weird">أسئلة غريبة</option>
+</select>
+<button onclick="create(false)">إنشاء غرفة</button>
+<button onclick="create(true)">لعب فردي</button>
+<input id="roomInput" placeholder="كود الغرفة" maxlength="6" inputmode="numeric">
+<button onclick="join()">انضمام لغرفة</button>
+</section>
+
+<section id="game" class="panel" hidden>
+<h2 id="roomTitle"></h2>
+<div id="players"></div>
+<button id="start" onclick="startGame()" hidden>ابدأ الجولة</button>
+<div id="round"></div>
+<div id="timer"></div>
+<h2 id="question"></h2>
+<div id="options"></div>
+<button id="next" onclick="advance()" hidden>السؤال التالي</button>
+<button onclick="location.reload()">العودة للرئيسية</button>
+</section>
+<p id="message"></p>
+</main>
+
+<script>
+const db = supabase.createClient(
+'https://smwqazztmpdescjsicps.supabase.co',
+'sb_publishable_KAmmeMz0WgcRuM8TYMdUIw_iAQ4o_BH'
+);
+const el = id => document.getElementById(id);
+let room = null, state = null, busy = false;
+let solo = false, answered = false, lastIndex = -1;
+
+function msg(t){el('message').textContent=t}
+
+async function rpc(name,args){
+ const {data,error}=await db.rpc(name,args);
+ if(error)throw new Error(error.message);
+ return data;
+}
+
+async function login(){
+ const {data,error}=await db.auth.getSession();
+ if(error)throw error;
+ if(!data.session){
+  const result=await db.auth.signInAnonymously();
+  if(result.error)throw result.error;
+ }
+}
+
+function name(){
+ const n=el('nickname').value.trim();
+ if(!n)throw new Error('اكتب اسمك أولاً');
+ return n;
+}
+
+async function create(single){
+ try{
+  const n=name();
+  await login();
+  room=await rpc('create_room',{
+   p_nickname:n,
+   p_avatar:el('avatar').value,
+   p_category:el('category').value
+  });
+  solo=single;
+  openRoom();
+  if(solo)await startGame();
+ }catch(e){msg(e.message)}
+}
+
+async function join(){
+ try{
+  const n=name();
+  const code=el('roomInput').value.trim();
+  if(!/^\d{6}$/.test(code))
+   throw new Error('أدخل كوداً من ستة أرقام');
+  await login();
+  room=await rpc('join_room',{
+   p_code:code,p_nickname:n,
+   p_avatar:el('avatar').value
+  });
+  openRoom();
+ }catch(e){msg(e.message)}
+}
+
+function openRoom(){
+ el('home').hidden=true;
+ el('game').hidden=false;
+ msg('');
+ refresh();
+}
+
+async function startGame(){
+ try{
+  await rpc('start_game',{p_code:room});
+  msg('');
+  await refresh();
+ }catch(e){msg(e.message)}
+}
+
+async function advance(){
+ if(!state||busy)return;
+ busy=true;
+ try{
+  await rpc('next_question',{
+   p_code:room,
+   p_question_index:state.question_index
+  });
+  msg('');
+ }catch(e){msg(e.message)}
+ finally{busy=false}
+}
+
+async function answer(option){
+ if(answered||busy)return;
+ answered=true;
+ busy=true;
+ try{
+  const points=await rpc('submit_answer',{
+   p_code:room,p_option:option,
+   p_question_index:state.question_index
+  });
+  msg(points>0?'ممتاز من شنتر! ⚡ +'+points:'معوض يا بطل');
+ }catch(e){answered=false;msg(e.message)}
+ finally{busy=false}
+}
+
+async function refresh(){
+ if(!room||busy)return;
+ busy=true;
+ let expired=false;
+ try{
+  state=await rpc('get_game_state',{p_code:room});
+  el('roomTitle').textContent='الغرفة: '+room;
+  el('players').replaceChildren();
+  for(const p of state.players){
+   const line=document.createElement('p');
+   line.textContent=p.avatar+' '+p.nickname+' — '+p.score;
+   el('players').appendChild(line);
+  }
+
+  el('start').hidden=!(
+   state.is_host&&state.status==='waiting'
+  );
+  el('next').hidden=true;
+  el('options').replaceChildren();
+
+  if(state.status==='waiting'){
+   el('question').textContent='بانتظار اللاعبين';
+  }else if(state.status==='finished'){
+   el('question').textContent='🏆 انتهت الجولة';
+   el('timer').textContent='';
+   el('round').textContent='الترتيب النهائي';
+  }else if(state.status==='playing'){
+   if(lastIndex!==state.question_index){
+    answered=false;
+    lastIndex=state.question_index;
+    msg('');
+   }
+   answered=answered||state.has_answered;
+   el('round').textContent=
+    'السؤال '+(state.question_index+1)+' من '+state.total_questions;
+   const seconds=Math.max(0,Math.ceil(
+    (Date.parse(state.deadline)-Date.parse(state.server_time))/1000
+   ));
+   el('timer').textContent=seconds;
+   el('question').textContent=state.question.question;
+   state.question.options.forEach((option,i)=>{
+    const b=document.createElement('button');
+    b.textContent=option;
+    b.disabled=answered||seconds===0;
+    b.onclick=()=>answer(i+1);
+    el('options').appendChild(b);
+   });
+   el('next').hidden=!(state.is_host&&state.all_answered);
+   expired=seconds===0;
+  }
+ }catch(e){msg(e.message)}
+ finally{busy=false}
+ if(expired)await advance();
+}
+setInterval(refresh,1000);
+</script>
+</body>
+</html>
