@@ -351,5 +351,220 @@ statsButton.onclick = async () => {
  }catch(e){msg(e.message)}
 };
 </script>
+<style>
+.shanter-correct{
+ background:#15803d!important;
+ color:white!important;
+ opacity:1!important;
+ box-shadow:0 0 18px #22c55e;
+}
+.shanter-wrong{
+ background:#b91c1c!important;
+ color:white!important;
+ opacity:1!important;
+}
+@keyframes shanterShake{
+ 0%,100%{transform:translateX(0)}
+ 25%{transform:translateX(-8px)}
+ 75%{transform:translateX(8px)}
+}
+@keyframes shanterConfetti{
+ to{transform:translateY(110vh) rotate(720deg)}
+}
+#shanterPodium{
+ padding:15px;
+ background:#203957;
+ border-radius:20px;
+ margin:15px 0;
+}
+</style>
+
+<script>
+const welcome = document.querySelector('main > p');
+welcome.textContent =
+'🔥 أهلاً بأبطال شنتر! تحدّوا العيلة والأصحاب واكتشفوا مين ملك شنتر 👑';
+welcome.style.color='#bae6fd';
+welcome.style.lineHeight='1.8';
+
+let shanterAudio;
+let selectedResult=null;
+let celebratedRoom=null;
+
+function shanterSound(correct){
+ if(!shanterAudio)return;
+ const tones=correct
+ ? [950,1250]
+ : [280,180];
+
+ tones.forEach((frequency,i)=>{
+ const osc=shanterAudio.createOscillator();
+ const gain=shanterAudio.createGain();
+ const t=shanterAudio.currentTime+i*0.13;
+
+ osc.type='sine';
+ osc.frequency.value=frequency;
+ osc.connect(gain);
+ gain.connect(shanterAudio.destination);
+ gain.gain.setValueAtTime(0.13,t);
+ gain.gain.exponentialRampToValueAtTime(0.001,t+0.18);
+ osc.start(t);
+ osc.stop(t+0.2);
+ });
+}
+
+answer=async function(option){
+ if(answered||busy||!state)return;
+
+ try{
+ const AudioClass=window.AudioContext||window.webkitAudioContext;
+ if(AudioClass){
+ shanterAudio=shanterAudio||new AudioClass();
+ shanterAudio.resume().catch(()=>{});
+ }
+ }catch(e){}
+
+ answered=true;
+ busy=true;
+
+ const index=state.question_index;
+
+ try{
+ const result=await rpc('submit_answer_result',{
+ p_code:room,
+ p_option:option,
+ p_question_index:index
+ });
+
+ selectedResult={
+ room:room,
+ index:index,
+ option:option,
+ correct:result.correct,
+ points:result.points,
+ animated:false
+ };
+
+ msg('');
+ decorateShanter();
+ try{shanterSound(result.correct)}catch(e){}
+
+ }catch(e){
+ answered=false;
+ msg(e.message);
+ }finally{
+ busy=false;
+ }
+};
+
+const podium=document.createElement('div');
+podium.id='shanterPodium';
+podium.hidden=true;
+el('question').after(podium);
+
+function celebrateShanter(){
+ for(let i=0;i<40;i++){
+ const piece=document.createElement('div');
+ piece.style.cssText=
+ 'position:fixed;top:-20px;z-index:9999;pointer-events:none;width:10px;height:16px;';
+
+ piece.style.left=Math.random()*100+'vw';
+ piece.style.background=
+ ['#38bdf8','#facc15','#22c55e','#ec4899'][i%4];
+
+ piece.style.animation=
+ 'shanterConfetti '+(2+Math.random()*2)+'s linear forwards';
+
+ document.body.appendChild(piece);
+ setTimeout(()=>piece.remove(),4500);
+ }
+}
+
+function decorateShanter(){
+ if(!state)return;
+
+ const result=selectedResult;
+
+ if(result &&
+ result.room===room &&
+ result.index===state.question_index &&
+ state.status==='playing'){
+
+ const button=el('options')
+ .querySelectorAll('button')[result.option-1];
+
+ if(button&&!button.dataset.feedback){
+ button.dataset.feedback='yes';
+ button.classList.add(
+ result.correct?'shanter-correct':'shanter-wrong'
+ );
+
+ const feedback=document.createElement('div');
+ feedback.style.cssText=
+ 'font-size:15px;margin-top:8px;color:white';
+
+ feedback.textContent=result.correct
+ ? '🎉 ممتاز من شنتر! +'+result.points
+ : '❤️ معوض يا بطل من شنتر';
+
+ button.appendChild(feedback);
+
+ if(!result.correct&&!result.animated){
+ button.style.animation='shanterShake .4s';
+ }
+ result.animated=true;
+ }
+ }
+
+ const players=el('players').children;
+
+ if(state.players.length &&
+ state.players[0].score>0){
+
+ for(let i=0;i<players.length;i++){
+ if(state.players[i].score===state.players[0].score &&
+ !players[i].dataset.crowned){
+ players[i].prepend('👑 ');
+ players[i].dataset.crowned='yes';
+ players[i].style.color='#facc15';
+ }
+ }
+ }
+
+ if(state.status==='finished'){
+ podium.hidden=false;
+
+ if(celebratedRoom!==room){
+ celebratedRoom=room;
+ podium.replaceChildren();
+
+ const heading=document.createElement('h2');
+ heading.textContent='🏆 منصة أبطال شنتر';
+ podium.appendChild(heading);
+
+ state.players.slice(0,3).forEach((p,i)=>{
+ const line=document.createElement('h3');
+ line.textContent=
+ ['🥇','🥈','🥉'][i]+' '+p.nickname+
+ ' — '+p.score+' نقطة';
+
+ line.style.color=
+ ['#facc15','#e2e8f0','#fb923c'][i];
+
+ podium.appendChild(line);
+ });
+
+ celebrateShanter();
+ }
+
+ }else{
+ podium.hidden=true;
+ }
+}
+
+const shanterObserver=new MutationObserver(decorateShanter);
+
+shanterObserver.observe(el('options'),{childList:true});
+shanterObserver.observe(el('players'),{childList:true});
+</script>
 </body>
 </html>
