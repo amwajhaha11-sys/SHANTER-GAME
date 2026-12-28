@@ -566,5 +566,387 @@ const shanterObserver=new MutationObserver(decorateShanter);
 shanterObserver.observe(el('options'),{childList:true});
 shanterObserver.observe(el('players'),{childList:true});
 </script>
+<style>
+body.trick-mode{
+ background:radial-gradient(circle at top,#48207a,#160923 75%);
+}
+#trickPanel{
+ background:#2a1545;
+ border:1px solid #a855f7;
+ border-radius:25px;
+ padding:20px;
+ box-shadow:0 0 30px #9333ea44;
+}
+#trickPanel button,#trickLaunch{
+ background:linear-gradient(135deg,#9333ea,#6d28d9);
+ color:white;
+}
+#trickPanel input{
+ background:#422765;
+ color:white;
+}
+#trickPanel h2{
+ color:#d8b4fe;
+}
+#trickTimer{
+ font-size:35px;
+ font-weight:bold;
+ color:#e9d5ff;
+}
+.trick-player{
+ padding:12px;
+ margin:7px 0;
+ border-radius:12px;
+ background:#412361;
+}
+.trick-mine{
+ background:#514463!important;
+}
+.trick-right{
+ background:#15803d!important;
+ color:white!important;
+}
+</style>
+
+<script>
+(()=>{
+const T=id=>document.getElementById(id);
+
+let code=null;
+let data=null;
+let pending=false;
+let polling=false;
+let lastView='';
+let myVote=null;
+let celebrated=false;
+
+const launch=document.createElement('button');
+launch.id='trickLaunch';
+launch.textContent='🎭 خدعة شنتر';
+el('home').prepend(launch);
+
+const panel=document.createElement('section');
+panel.id='trickPanel';
+panel.hidden=true;
+
+panel.innerHTML=`
+<h2>🎭 خدعة شنتر</h2>
+<p>اخدع خصومك واكتشف الحقيقة!</p>
+
+<div id="trickHome">
+<input id="trickName" placeholder="اسم اللاعب"
+ maxlength="24">
+
+<h3>اختر الباقات</h3>
+<div id="trickPacks"></div>
+
+<button id="trickCreate">إنشاء غرفة</button>
+
+<input id="trickCode" placeholder="كود الغرفة"
+ maxlength="6" inputmode="numeric">
+
+<button id="trickJoin">انضمام إلى غرفة</button>
+</div>
+
+<div id="trickGame" hidden>
+<h3 id="trickRoomTitle"></h3>
+<div id="trickPlayers"></div>
+<p id="trickRound"></p>
+<div id="trickTimer"></div>
+<h3 id="trickQuestion"></h3>
+<div id="trickContent"></div>
+</div>
+
+<p id="trickMessage"></p>
+<button id="trickBack">العودة للرئيسية</button>
+`;
+
+document.querySelector('main').appendChild(panel);
+
+launch.onclick=()=>{
+ el('home').hidden=true;
+ panel.hidden=false;
+ document.body.classList.add('trick-mode');
+ T('trickName').value=el('nickname').value;
+};
+
+T('trickBack').onclick=()=>location.reload();
+
+const packs=[
+ ['mix','🔥 خلطة شنتر'],
+ ['space','🚀 الفضاء'],
+ ['science','🔬 العلوم'],
+ ['geography','🌍 الجغرافيا'],
+ ['arabic','📚 العربي'],
+ ['english','🔤 الإنجليزي'],
+ ['general','🧠 المعلومات العامة'],
+ ['weird','🤔 أسئلة غريبة']
+];
+
+for(const [value,label] of packs){
+ const row=document.createElement('label');
+ row.style.cssText=
+ 'display:flex;align-items:center;gap:10px;padding:7px';
+
+ const input=document.createElement('input');
+ input.type='checkbox';
+ input.value=value;
+ input.checked=value==='mix';
+ input.style.width='22px';
+
+ row.append(input,label);
+ T('trickPacks').appendChild(row);
+
+ input.onchange=()=>{
+ const boxes=T('trickPacks').querySelectorAll('input');
+ if(value==='mix'&&input.checked){
+ boxes.forEach(b=>b.checked=b===input);
+ }else if(input.checked){
+ boxes[0].checked=false;
+ }
+ };
+}
+
+function message(text){
+ T('trickMessage').textContent=text;
+}
+
+async function action(type,value={},joinCode=null){
+ if(pending)return;
+
+ pending=true;
+ message('');
+
+ try{
+ await login();
+
+ const result=await rpc('trick_action',{
+ p_action:type,
+ p_code:joinCode||code||'',
+ p_value:value
+ });
+
+ code=result;
+
+ T('trickHome').hidden=true;
+ T('trickGame').hidden=false;
+
+ }catch(e){
+ message(e.message);
+ }finally{
+ pending=false;
+ }
+
+ if(code)await refreshTrick();
+}
+
+T('trickCreate').onclick=()=>{
+ const nickname=T('trickName').value.trim();
+ const categories=Array.from(
+ T('trickPacks').querySelectorAll('input:checked')
+ ).map(b=>b.value);
+
+ if(!nickname)return message('اكتب اسمك');
+ if(!categories.length)return message('اختر باقة');
+
+ action('create',{nickname,categories});
+};
+
+T('trickJoin').onclick=()=>{
+ const nickname=T('trickName').value.trim();
+ const roomCode=T('trickCode').value.trim();
+
+ if(!nickname)return message('اكتب اسمك');
+ if(!/^\d{6}$/.test(roomCode))
+ return message('أدخل كود الغرفة الصحيح');
+
+ action('join',{nickname},roomCode);
+};
+
+function button(text,fn,disabled=false){
+ const b=document.createElement('button');
+ b.textContent=text;
+ b.disabled=disabled;
+ b.onclick=fn;
+ T('trickContent').appendChild(b);
+ return b;
+}
+
+function textLine(text){
+ const p=document.createElement('p');
+ p.textContent=text;
+ T('trickContent').appendChild(p);
+ return p;
+}
+
+function renderTrick(){
+
+ T('trickRoomTitle').textContent='كود الغرفة: '+code;
+ T('trickPlayers').replaceChildren();
+
+ data.players.forEach((p,i)=>{
+ const line=document.createElement('div');
+ line.className='trick-player';
+ line.textContent=
+ (i===0&&p.score>0?'👑 ':'')+
+ p.nickname+' — '+p.score+' نقطة';
+
+ T('trickPlayers').appendChild(line);
+ });
+
+ T('trickRound').textContent=
+ data.stage==='waiting'?'':
+ 'السؤال '+(data.question_index+1)+' من 12';
+
+ const seconds=data.deadline?
+ Math.max(0,Math.ceil(
+ (Date.parse(data.deadline)-
+ Date.parse(data.server_time))/1000
+ )):0;
+
+ T('trickTimer').textContent=
+ data.deadline?'⏳ '+seconds:'';
+
+ T('trickTimer').style.color=
+ seconds<=5?'#ff7777':'#e9d5ff';
+
+ T('trickQuestion').textContent=
+ data.stage==='waiting'?'بانتظار الشناتر...':
+ data.stage==='finished'?'🏆 انتهت الجولة':
+ data.question||'';
+
+ const view=[
+ data.stage,data.question_index,
+ data.has_written,data.has_voted,
+ data.stage==='waiting'?data.players.length:0
+ ].join('|');
+
+ if(view===lastView)return;
+ lastView=view;
+
+ T('trickContent').replaceChildren();
+
+ if(data.stage==='waiting'){
+
+ textLine('اللاعبون: '+data.players.length+' / 5');
+
+ if(data.is_host){
+ button('🔥 ابدأ الخدعة',
+ ()=>action('start'),data.players.length<2);
+ }
+
+ }else if(data.stage==='write'){
+
+ if(data.has_written){
+ textLine('✅ تم حفظ إجابتك، انتظر الباقي');
+ }else{
+ textLine('اكتب إجابة تقنع بها خصومك!');
+
+ const input=document.createElement('input');
+ input.placeholder='اكتب خدعتك هنا...';
+ input.maxLength=100;
+ T('trickContent').appendChild(input);
+
+ button('إرسال الخدعة 🎭',()=>{
+ const answer=input.value.trim();
+ if(!answer)return message('اكتب إجابتك أولاً');
+
+ action('write',{
+ answer,index:data.question_index
+ });
+ });
+ }
+
+ }else if(data.stage==='vote'){
+
+ textLine(data.has_voted?
+ '✅ تم التصويت، انتظر النتائج':
+ 'مين فيهم الإجابة الصحيحة؟');
+
+ data.choices.forEach(c=>{
+
+ const b=button(
+ c.answer+(c.mine?' — إجابتك':''),
+ ()=>{
+ myVote=c.id;
+ action('vote',{
+ choice:c.id,
+ index:data.question_index
+ });
+ },
+ c.mine||data.has_voted
+ );
+
+ if(c.mine)b.classList.add('trick-mine');
+ });
+
+ }else if(data.stage==='result'){
+
+ textLine('🎯 الإجابة الصحيحة');
+
+ data.choices.filter(c=>c.correct).forEach(c=>{
+ const b=button('✅ '+c.answer,()=>{},true);
+ b.classList.add('trick-right');
+ });
+
+ data.players.forEach(p=>{
+ const earned=p.correct?
+ 100+25*p.fooled:p.fooled>0?35:0;
+
+ textLine(
+ (p.correct?'✅ ':'❌ ')+
+ p.nickname+
+ ' | خدع '+p.fooled+
+ ' | +'+earned+' نقطة'
+ );
+ });
+
+ if(data.is_host){
+ button('السؤال التالي ←',()=>{
+ action('next',{index:data.question_index});
+ });
+ }else{
+ textLine('بانتظار الليدر للانتقال...');
+ }
+
+ }else if(data.stage==='finished'){
+
+ textLine('🏆 أبطال خدعة شنتر');
+
+ data.players.forEach((p,i)=>{
+ textLine(
+ (['🥇','🥈','🥉'][i]||'🎭')+
+ ' '+p.nickname+' — '+p.score+' نقطة'
+ );
+ });
+
+ if(!celebrated){
+ celebrated=true;
+ if(typeof celebrateShanter==='function')
+ celebrateShanter();
+ }
+
+ button('جولة جديدة',()=>location.reload());
+ }
+}
+
+async function refreshTrick(){
+ if(!code||pending||polling)return;
+
+ polling=true;
+
+ try{
+ data=await rpc('trick_state',{p_code:code});
+ renderTrick();
+ }catch(e){
+ message(e.message);
+ }finally{
+ polling=false;
+ }
+}
+
+setInterval(refreshTrick,1000);
+})();
+</script>
 </body>
 </html>
