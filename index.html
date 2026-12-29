@@ -959,5 +959,533 @@ async function refreshTrick(){
 setInterval(refreshTrick,1000);
 })();
 </script>
+<style>
+body.team-mode{
+ background:linear-gradient(135deg,#071d43,#171121,#460f19);
+}
+#teamPanel{
+ background:#121c35;
+ border:1px solid #64748b;
+ border-radius:22px;
+ padding:18px;
+}
+#teamLaunch{
+ background:linear-gradient(90deg,#2563eb,#dc2626);
+ color:white;
+}
+#teamPanel button{
+ background:linear-gradient(90deg,#2563eb,#b91c1c);
+ color:white;
+}
+#teamPanel h2{
+ color:#fff;
+}
+#teamBoards{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:10px;
+ margin:15px 0;
+}
+#teamBoards[hidden]{
+ display:none;
+}
+.team-blue{
+ background:#123b82;
+ border:2px solid #60a5fa;
+ padding:12px;
+ border-radius:16px;
+ overflow-wrap:anywhere;
+}
+.team-red{
+ background:#7f1d1d;
+ border:2px solid #f87171;
+ padding:12px;
+ border-radius:16px;
+ overflow-wrap:anywhere;
+}
+.team-score{
+ font-size:32px;
+ font-weight:bold;
+ margin:12px 0;
+}
+#teamTimer{
+ font-size:36px;
+ font-weight:bold;
+}
+.team-correct{
+ background:#15803d!important;
+ color:white!important;
+ opacity:1!important;
+}
+#teamNotice{
+ color:#fbbf24;
+}
+</style>
+
+<script>
+(()=>{
+const T=id=>document.getElementById(id);
+
+let gameCode=null;
+let data=null;
+let pending=false;
+let polling=false;
+let lastView='';
+let celebrated=false;
+
+const launch=document.createElement('button');
+launch.id='teamLaunch';
+launch.textContent='⚔️ حرب الشناتر';
+el('home').prepend(launch);
+
+const panel=document.createElement('section');
+panel.id='teamPanel';
+panel.hidden=true;
+
+panel.innerHTML=`
+<h2 id="teamHeading">⚔️ حرب الشناتر</h2>
+
+<div id="teamHome">
+
+<input id="teamName" placeholder="اسم اللاعب" maxlength="24">
+
+<h3>حجم المباراة</h3>
+
+<select id="teamSize">
+<option value="2">2 ضد 2</option>
+<option value="3">3 ضد 3</option>
+</select>
+
+<h3>اختر فريقك</h3>
+
+<select id="teamPick">
+<option value="blue">🔵 الفريق الأزرق</option>
+<option value="red">🔴 الفريق الأحمر</option>
+</select>
+
+<h3>اختر الباقات</h3>
+<div id="teamPacks"></div>
+
+<button id="teamCreate">إنشاء غرفة ⚔️</button>
+
+<input id="teamCode" placeholder="كود الغرفة"
+maxlength="6" inputmode="numeric">
+
+<button id="teamJoin">انضمام إلى غرفة</button>
+
+</div>
+
+<div id="teamGame" hidden>
+
+<h3 id="teamRoomTitle"></h3>
+
+<div id="teamBoards"></div>
+
+<p id="teamRound"></p>
+
+<div id="teamTimer"></div>
+
+<h3 id="teamQuestion"></h3>
+
+<div id="teamContent"></div>
+
+</div>
+
+<p id="teamNotice"></p>
+
+<button id="teamBack">العودة للرئيسية</button>
+`;
+
+document.querySelector('main').appendChild(panel);
+
+launch.onclick=()=>{
+ el('home').hidden=true;
+ panel.hidden=false;
+ document.body.classList.add('team-mode');
+ T('teamName').value=el('nickname').value;
+};
+
+T('teamBack').onclick=()=>location.reload();
+
+const packs=[
+ ['mix','🔥 خلطة شنتر'],
+ ['space','🚀 الفضاء'],
+ ['science','🔬 العلوم'],
+ ['geography','🌍 الجغرافيا'],
+ ['arabic','📚 العربي'],
+ ['english','🔤 الإنجليزي'],
+ ['general','🧠 المعلومات العامة'],
+ ['weird','🤔 أسئلة غريبة']
+];
+
+for(const [value,label] of packs){
+
+ const row=document.createElement('label');
+ row.style.cssText=
+ 'display:flex;align-items:center;gap:12px;padding:7px';
+
+ const input=document.createElement('input');
+ input.type='checkbox';
+ input.value=value;
+ input.checked=value==='mix';
+ input.style.width='22px';
+
+ row.append(input,label);
+ T('teamPacks').appendChild(row);
+
+ input.onchange=()=>{
+ const boxes=T('teamPacks').querySelectorAll('input');
+
+ if(value==='mix'&&input.checked){
+ boxes.forEach(b=>b.checked=b===input);
+
+ }else if(input.checked){
+ boxes[0].checked=false;
+ }
+ };
+}
+
+function notice(text){
+ T('teamNotice').textContent=text;
+}
+
+function unlockSound(){
+ try{
+ const AudioClass=
+ window.AudioContext||window.webkitAudioContext;
+
+ if(AudioClass&&typeof shanterAudio!=='undefined'){
+ shanterAudio=shanterAudio||new AudioClass();
+ shanterAudio.resume().catch(()=>{});
+ }
+ }catch(e){}
+}
+
+async function action(type,value={},joinCode=null){
+
+ if(pending)return;
+
+ unlockSound();
+
+ pending=true;
+ notice('');
+
+ try{
+ await login();
+
+ gameCode=await rpc('team_action',{
+ p_action:type,
+ p_code:joinCode||gameCode||'',
+ p_value:value
+ });
+
+ T('teamHome').hidden=true;
+ T('teamGame').hidden=false;
+
+ }catch(e){
+ notice(e.message);
+ }finally{
+ pending=false;
+ }
+
+ if(gameCode)await refreshTeam();
+}
+
+T('teamCreate').onclick=()=>{
+
+ const nickname=T('teamName').value.trim();
+
+ const categories=Array.from(
+ T('teamPacks').querySelectorAll('input:checked')
+ ).map(b=>b.value);
+
+ if(!nickname)return notice('اكتب اسمك');
+ if(!categories.length)return notice('اختر باقة');
+
+ action('create',{
+ nickname,
+ categories,
+ size:Number(T('teamSize').value),
+ team:T('teamPick').value
+ });
+};
+
+T('teamJoin').onclick=()=>{
+
+ const nickname=T('teamName').value.trim();
+ const code=T('teamCode').value.trim();
+
+ if(!nickname)return notice('اكتب اسمك');
+
+ if(!/^\d{6}$/.test(code))
+ return notice('أدخل كود الغرفة الصحيح');
+
+ action('join',{
+ nickname,
+ team:T('teamPick').value
+ },code);
+};
+
+function line(text){
+
+ const p=document.createElement('p');
+ p.textContent=text;
+ T('teamContent').appendChild(p);
+
+ return p;
+}
+
+function button(text,fn,disabled=false){
+
+ const b=document.createElement('button');
+ b.textContent=text;
+ b.onclick=fn;
+ b.disabled=disabled;
+
+ T('teamContent').appendChild(b);
+
+ return b;
+}
+
+function drawTeams(){
+
+ T('teamBoards').replaceChildren();
+
+ for(const color of ['blue','red']){
+
+ const box=document.createElement('div');
+ box.className='team-'+color;
+
+ const title=document.createElement('strong');
+
+ title.textContent=color==='blue'
+ ?'🔵 الأزرق':'🔴 الأحمر';
+
+ const score=document.createElement('div');
+ score.className='team-score';
+
+ score.textContent=color==='blue'
+ ?data.blue_score:data.red_score;
+
+ box.append(title,score);
+
+ const players=data.players.filter(
+ p=>p.team===color
+ );
+
+ players.forEach(p=>{
+
+ const person=document.createElement('p');
+
+ const result=data.stage==='result'
+ ?(p.correct?'✅ ':'❌ '):'';
+
+ person.textContent=result+
+ p.nickname+' — '+p.score;
+
+ box.appendChild(person);
+ });
+
+ if(data.stage==='waiting'){
+
+ const count=document.createElement('p');
+
+ count.textContent=
+ players.length+' / '+data.team_size;
+
+ box.appendChild(count);
+ }
+
+ T('teamBoards').appendChild(box);
+ }
+}
+
+function renderTeam(){
+
+ const waiting=data.stage==='waiting';
+ const playing=data.stage==='playing';
+
+ T('teamHeading').hidden=playing;
+ T('teamRoomTitle').hidden=!waiting;
+ T('teamBoards').hidden=playing;
+
+ document.querySelector('main > h1').hidden=playing;
+ document.querySelector('main > p').hidden=playing;
+
+ T('teamRoomTitle').textContent=
+ 'كود الغرفة: '+gameCode;
+
+ drawTeams();
+
+ T('teamRound').textContent=waiting?'':
+ 'السؤال '+(data.question_index+1)+' من 12';
+
+ const seconds=data.deadline?
+ Math.max(0,Math.ceil(
+ (Date.parse(data.deadline)-
+ Date.parse(data.server_time))/1000
+ )):0;
+
+ T('teamTimer').textContent=
+ playing?'⏳ '+seconds:'';
+
+ T('teamTimer').style.color=
+ seconds<=5?'#ef4444':'#60a5fa';
+
+ T('teamQuestion').textContent=
+ waiting?'بانتظار اكتمال الفريقين':
+ data.stage==='finished'?'🏆 انتهت المعركة':
+ data.question||'';
+
+ const view=[
+ data.stage,
+ data.question_index,
+ data.has_answered,
+ waiting?data.players.length:0
+ ].join('|');
+
+ if(view===lastView)return;
+
+ lastView=view;
+
+ T('teamContent').replaceChildren();
+
+ if(waiting){
+
+ line('نظام المباراة: '+
+ data.team_size+' ضد '+data.team_size);
+
+ const full=data.players.length===data.team_size*2;
+
+ if(data.is_host){
+
+ button('🔥 ابدأ المعركة',
+ ()=>action('start'),!full);
+
+ }else{
+ line('بانتظار الليدر...');
+ }
+
+ }else if(playing){
+
+ line(data.my_team==='blue'
+ ?'🔵 العب لصالح الأزرق'
+ :'🔴 العب لصالح الأحمر');
+
+ if(data.has_answered){
+ line('✓ تم تسجيل إجابتك، انتظر النتائج');
+ }
+
+ data.options.forEach((option,i)=>{
+
+ button(option,()=>{
+
+ action('answer',{
+ option:i+1,
+ index:data.question_index
+ });
+
+ },data.has_answered||seconds===0);
+ });
+
+ }else if(data.stage==='result'){
+
+ line('الإجابة الصحيحة:');
+
+ const correct=data.options[data.correct_option-1];
+
+ const b=button('✅ '+correct,()=>{},true);
+ b.classList.add('team-correct');
+
+ for(const color of ['blue','red']){
+
+ const players=data.players.filter(
+ p=>p.team===color
+ );
+
+ const correctCount=players.filter(
+ p=>p.correct
+ ).length;
+
+ const bonus=correctCount===data.team_size?50:0;
+
+ line(
+ (color==='blue'?'🔵 الأزرق':'🔴 الأحمر')+
+ ' : +'+(correctCount*100+bonus)+' نقطة'
+ );
+
+ if(bonus){
+ line('🔥 مكافأة الفريق الكامل +50');
+ }
+ }
+
+ const me=data.players.find(p=>p.mine);
+
+ try{
+ if(me&&data.has_answered&&
+ typeof shanterSound==='function'){
+ shanterSound(me.correct);
+ }
+ }catch(e){}
+
+ if(data.is_host){
+
+ button('السؤال التالي ←',()=>{
+ action('next',{index:data.question_index});
+ });
+
+ }else{
+ line('بانتظار الليدر للانتقال...');
+ }
+
+ }else if(data.stage==='finished'){
+
+ if(data.blue_score>data.red_score){
+ line('🏆 الفريق الأزرق هو البطل! 🔵');
+
+ }else if(data.red_score>data.blue_score){
+ line('🏆 الفريق الأحمر هو البطل! 🔴');
+
+ }else{
+ line('🤝 تعادل الفريقان!');
+ }
+
+ if(!celebrated){
+
+ celebrated=true;
+
+ if(typeof celebrateShanter==='function')
+ celebrateShanter();
+ }
+
+ button('معركة جديدة',()=>location.reload());
+ }
+}
+
+async function refreshTeam(){
+
+ if(!gameCode||pending||polling)return;
+
+ polling=true;
+
+ try{
+ data=await rpc('team_state',{
+ p_code:gameCode
+ });
+
+ renderTeam();
+
+ }catch(e){
+ notice(e.message);
+
+ }finally{
+ polling=false;
+ }
+}
+
+setInterval(refreshTeam,1000);
+
+})();
+</script>
 </body>
 </html>
