@@ -780,6 +780,17 @@ function textLine(text){
 }
 
 function renderTrick(){
+ const waiting = data.stage === 'waiting';
+
+panel.querySelector('h2').hidden = !waiting;
+panel.querySelector('p').hidden = !waiting;
+
+document.querySelector('main > h1').hidden = !waiting;
+document.querySelector('main > p').hidden = !waiting;
+
+T('trickRoomTitle').hidden = !waiting;
+T('trickPlayers').hidden =
+ !(waiting || data.stage === 'result');
 
  T('trickRoomTitle').textContent='كود الغرفة: '+code;
  T('trickPlayers').replaceChildren();
