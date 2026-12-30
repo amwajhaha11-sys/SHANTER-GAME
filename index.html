@@ -1487,5 +1487,154 @@ setInterval(refreshTeam,1000);
 
 })();
 </script>
+<script>
+(()=>{
+ const originalRPC = rpc;
+ let lobbyState = null;
+ let lobbyCode = '';
+ let choosing = false;
+
+ const picker = document.getElementById('teamPick');
+ if(picker){
+  picker.style.display='none';
+  const label=picker.closest('label') ||
+   document.querySelector('label[for="teamPick"]');
+  if(label)label.style.display='none';
+ }
+
+ const box=document.createElement('div');
+ box.style.cssText='padding:15px;margin:12px 0;background:#172744;border-radius:18px;display:none';
+
+ const title=document.createElement('h3');
+ title.textContent='اختر فريقك ⚔️';
+
+ const players=document.createElement('div');
+ const status=document.createElement('p');
+ const notice=document.createElement('p');
+
+ const red=document.createElement('button');
+ const blue=document.createElement('button');
+
+ red.style.cssText='background:#dc2626;color:white';
+ blue.style.cssText='background:#2563eb;color:white';
+
+ box.append(title,players,red,blue,status,notice);
+
+ let oldBoardDisplay='';
+ let boardHidden=false;
+
+ function drawLobby(){
+  if(!lobbyState)return;
+
+  const s=lobbyState;
+  const board=document.getElementById('teamBoards');
+  const game=document.getElementById('teamGame');
+
+  if(!box.isConnected){
+   if(board)board.after(box);
+   else if(game)game.prepend(box);
+  }
+
+  if(s.stage!=='waiting'){
+   box.style.display='none';
+   if(board && boardHidden){
+    board.style.display=oldBoardDisplay;
+    boardHidden=false;
+   }
+   return;
+  }
+
+  box.style.display='block';
+
+  if(board && !boardHidden){
+   oldBoardDisplay=board.style.display;
+   board.style.display='none';
+   boardHidden=true;
+  }
+
+  const list=s.players||[];
+  const size=Number(s.team_size);
+
+  const r=list.filter(p=>p.team==='red');
+  const b=list.filter(p=>p.team==='blue');
+
+  players.replaceChildren();
+
+  list.forEach(p=>{
+   const line=document.createElement('p');
+   const icon=p.team==='red'?'🔴':
+    p.team==='blue'?'🔵':'⚪';
+   line.textContent=icon+' '+p.nickname;
+   players.appendChild(line);
+  });
+
+  red.textContent='🔴 الفريق الأحمر '+r.length+'/'+size;
+  blue.textContent='🔵 الفريق الأزرق '+b.length+'/'+size;
+
+  red.disabled=choosing||r.length>=size;
+  blue.disabled=choosing||b.length>=size;
+
+  if(s.my_team==='red')red.textContent+=' ✓';
+  if(s.my_team==='blue')blue.textContent+=' ✓';
+
+  const ready=r.length===size&&b.length===size;
+
+  status.textContent=ready?
+   '✅ الفريقان مكتملان':
+   'بانتظار اختيار اللاعبين لفرقهم';
+
+  if(game&&s.is_host){
+   game.querySelectorAll('button').forEach(btn=>{
+    if(/ابدأ|ابدا|بدء/.test(btn.textContent)){
+     btn.disabled=!ready;
+    }
+   });
+  }
+ }
+
+ async function pick(team){
+  if(choosing||!lobbyCode)return;
+  choosing=true;
+  notice.textContent='';
+  drawLobby();
+
+  try{
+   await originalRPC('team_lobby_action',{
+    p_action:'pick',
+    p_code:lobbyCode,
+    p_value:{team:team}
+   });
+
+   lobbyState=await originalRPC('team_state',{
+    p_code:lobbyCode
+   });
+
+  }catch(e){
+   notice.textContent=e.message;
+  }finally{
+   choosing=false;
+   drawLobby();
+  }
+ }
+
+ red.onclick=()=>pick('red');
+ blue.onclick=()=>pick('blue');
+
+ rpc=async function(name,args){
+  const result=await originalRPC(
+   name==='team_action'?'team_lobby_action':name,
+   args
+  );
+
+  if(name==='team_state'){
+   lobbyState=result;
+   lobbyCode=args.p_code;
+   setTimeout(drawLobby,0);
+  }
+
+  return result;
+ };
+})();
+</script>
 </body>
 </html>
