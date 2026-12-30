@@ -1636,5 +1636,434 @@ setInterval(refreshTeam,1000);
  };
 })();
 </script>
+<style>
+body.sniper-active{
+ background:#080e0b;
+}
+body.sniper-active main>h1,
+body.sniper-active main>p{
+ display:none;
+}
+#sniperPanel{
+ background:#0e1913;
+ border:1px solid #39ff88;
+ border-radius:24px;
+ padding:20px;
+ color:white;
+}
+#sniperPanel[hidden],
+#sniperPanel [hidden]{
+ display:none!important;
+}
+#sniperPanel h2{
+ color:#39ff88;
+ font-size:30px;
+}
+#sniperPanel button{
+ background:#39ff88;
+ color:#09130d;
+ border-radius:14px;
+ font-weight:bold;
+}
+#sniperPanel button:disabled{
+ opacity:.45;
+}
+#sniperPanel input,
+#sniperPanel select{
+ background:#1a2b22;
+ color:white;
+}
+#snTimer{
+ color:#39ff88;
+ font-weight:bold;
+ font-size:42px;
+ margin:15px 0;
+}
+.sn-versus{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:8px;
+ margin:16px 0;
+}
+.sn-player{
+ flex:1;
+ background:#123426;
+ border:1px solid #39ff88;
+ padding:18px 8px;
+ border-radius:16px;
+ overflow-wrap:anywhere;
+}
+.sn-opponent{
+ background:#351b21;
+ border-color:#ff5252;
+}
+.sn-score{
+ background:#192b22;
+ border-radius:12px;
+ padding:12px;
+ margin:8px 0;
+}
+</style>
+
+<script>
+(()=>{
+ const S=id=>document.getElementById(id);
+
+ const launch=document.createElement('button');
+ launch.textContent='🎯 قنّاص شنتر';
+ launch.style.cssText='background:#39ff88;color:#08150b';
+ S('home').prepend(launch);
+
+ const panel=document.createElement('section');
+ panel.id='sniperPanel';
+ panel.hidden=true;
+
+ panel.innerHTML=`
+ <h2>🎯 قنّاص شنتر</h2>
+ <div id="snHome">
+ <p>اختر خصمك وأثبت أنك الأقوى!</p>
+ <input id="snName" maxlength="24"
+ placeholder="اسم اللاعب">
+
+ <select id="snCategory">
+ <option value="mix">خلطة شنتر</option>
+ <option value="space">الفضاء</option>
+ <option value="science">العلوم</option>
+ <option value="geography">الجغرافيا</option>
+ <option value="arabic">العربي</option>
+ <option value="english">الإنجليزي</option>
+ <option value="general">معلومات عامة</option>
+ <option value="weird">أسئلة غريبة</option>
+ </select>
+
+ <button id="snCreate">إنشاء غرفة</button>
+ <input id="snCode" placeholder="كود الغرفة"
+ maxlength="6" inputmode="numeric">
+ <button id="snJoin">انضمام لغرفة</button>
+ </div>
+
+ <div id="snGame" hidden>
+ <h3 id="snRoom"></h3>
+ <div id="snRound"></div>
+ <div id="snTimer"></div>
+ <div id="snContent"></div>
+ </div>
+
+ <p id="snNotice" style="color:#fbbf24"></p>
+
+ <button id="snBack"
+ style="background:#25372e;color:white">
+ العودة للرئيسية
+ </button>
+ `;
+
+ document.querySelector('main').appendChild(panel);
+
+ let code=null;
+ let state=null;
+ let pending=false;
+ let polling=false;
+ let lastView='';
+
+ launch.onclick=()=>{
+  S('home').style.display='none';
+  panel.hidden=false;
+  document.body.classList.add('sniper-active');
+ };
+
+ S('snBack').onclick=()=>location.reload();
+
+ function notice(t){
+  S('snNotice').textContent=t;
+ }
+
+ function line(text,color){
+  const p=document.createElement('p');
+  p.textContent=text;
+  if(color)p.style.color=color;
+  S('snContent').appendChild(p);
+  return p;
+ }
+
+ function button(text,fn,disabled=false){
+  const b=document.createElement('button');
+  b.textContent=text;
+  b.onclick=fn;
+  b.disabled=disabled;
+  S('snContent').appendChild(b);
+  return b;
+ }
+
+ async function action(type,value={},joinCode=''){
+  if(pending)return;
+  pending=true;
+  notice('');
+
+  try{
+   await login();
+
+   const result=await rpc('sniper_action',{
+    p_action:type,
+    p_code:joinCode||code||'',
+    p_value:value
+   });
+
+   code=result;
+   S('snHome').hidden=true;
+   S('snGame').hidden=false;
+
+  }catch(e){
+   notice(e.message);
+  }finally{
+   pending=false;
+   refresh();
+  }
+ }
+
+ S('snCreate').onclick=()=>{
+  const name=S('snName').value.trim();
+
+  if(!name)return notice('اكتب اسمك أولاً');
+
+  action('create',{
+   nickname:name,
+   category:S('snCategory').value
+  });
+ };
+
+ S('snJoin').onclick=()=>{
+  const name=S('snName').value.trim();
+  const room=S('snCode').value.trim();
+
+  if(!name)return notice('اكتب اسمك أولاً');
+  if(!/^\d{6}$/.test(room))
+   return notice('أدخل كود الغرفة الصحيح');
+
+  action('join',{nickname:name},room);
+ };
+
+ function playerName(id){
+  return state.players.find(p=>p.id===id)?.name
+   ||'لاعب';
+ }
+
+ function versus(a,b){
+  const row=document.createElement('div');
+  row.className='sn-versus';
+
+  const first=document.createElement('div');
+  first.className='sn-player';
+  first.textContent='🎯 '+a;
+
+  const middle=document.createElement('strong');
+  middle.textContent='VS';
+
+  const second=document.createElement('div');
+  second.className='sn-player sn-opponent';
+  second.textContent=b+' 🎯';
+
+  row.append(first,middle,second);
+  S('snContent').appendChild(row);
+ }
+
+ function ranking(){
+  const sorted=[...state.players].sort(
+   (a,b)=>b.score-a.score||a.order-b.order
+  );
+
+  sorted.forEach((p,i)=>{
+   const item=line(
+    (i===0?'👑 ':`${i+1}. `)+
+    p.name+' — '+p.score+' نقطة'
+   );
+   item.className='sn-score';
+  });
+ }
+
+ function render(){
+  const s=state;
+  if(!s)return;
+
+  S('snRoom').hidden=s.stage!=='waiting';
+  S('snRoom').textContent='كود الغرفة: '+code;
+
+  S('snRound').textContent=
+   s.stage==='waiting'||s.stage==='finished'?
+   '':`المواجهة ${s.round+1} من ${s.total}`;
+
+  const seconds=s.deadline?Math.max(0,Math.ceil(
+   (Date.parse(s.deadline)-Date.parse(s.server_time))/1000
+  )):0;
+
+  S('snTimer').textContent=
+   s.deadline?'⏳ '+seconds:'';
+
+  S('snTimer').style.color=
+   seconds<=5?'#ff5252':'#39ff88';
+
+  const key=[
+   s.stage,s.round,s.target,
+   s.has_answered,s.players.length
+  ].join('|');
+
+  if(key===lastView)return;
+  lastView=key;
+
+  S('snContent').replaceChildren();
+
+  if(s.stage==='waiting'){
+
+   line('اللاعبون '+s.players.length+' / 5');
+   ranking();
+
+   if(s.is_host){
+    button('ابدأ المواجهات ⚔️',
+     ()=>action('start'),
+     s.players.length<2
+    );
+   }else{
+    line('بانتظار الليدر...');
+   }
+
+  }else if(s.stage==='choose'){
+
+   const chance=Math.floor(
+    s.round/s.players.length
+   )+1;
+
+   line('فرصة الاختيار '+chance+' من 5','#39ff88');
+
+   if(s.my_id===s.chooser){
+
+    line('🎯 دورك! اختر خصمك');
+
+    s.players.filter(p=>p.id!==s.my_id)
+    .forEach(p=>{
+     button('تحدَّ '+p.name,()=>action('pick',{
+      target:p.id,
+      round:s.round
+     }));
+    });
+
+   }else{
+    line(playerName(s.chooser)+' يختار خصمه...');
+   }
+
+  }else if(s.stage==='playing'){
+
+   versus(
+    playerName(s.chooser),
+    playerName(s.target)
+   );
+
+   const participant=
+    s.my_id===s.chooser||
+    s.my_id===s.target;
+
+   line(
+    participant?'🔥 أنت في المواجهة':
+    '👀 أنت تشاهد المواجهة'
+   );
+
+   const question=line(s.question);
+   question.style.cssText='font-size:23px;font-weight:bold';
+
+   s.options.forEach((option,i)=>{
+    button(option,()=>action('answer',{
+     option:i+1,
+     round:s.round
+    }),!participant||s.has_answered);
+   });
+
+   if(s.has_answered)
+    line('✅ تم تسجيل إجابتك','#39ff88');
+
+  }else if(s.stage==='result'){
+
+   line('🎯 نتيجة المواجهة','#39ff88');
+
+   versus(
+    playerName(s.chooser),
+    playerName(s.target)
+   );
+
+   line('✅ الإجابة الصحيحة: '+
+    s.options[s.correct_option-1],'#39ff88');
+
+   [s.chooser,s.target].forEach(id=>{
+    const result=s.results.find(a=>a.id===id);
+
+    line(playerName(id)+' — '+
+     (result?
+      (result.correct?'✅ +'+result.points:
+       '❌ 0 نقطة'):
+      '⏳ لم يجب'
+     ),
+     result?.correct?'#39ff88':'#ff6565'
+    );
+   });
+
+   ranking();
+
+   if(s.is_host){
+    button(
+     s.round+1===s.total?
+      'عرض النتيجة النهائية 🏆':
+      'المواجهة التالية',
+     ()=>action('next',{round:s.round})
+    );
+   }else{
+    line('بانتظار الليدر');
+   }
+
+  }else if(s.stage==='finished'){
+
+   const max=Math.max(
+    ...s.players.map(p=>p.score)
+   );
+
+   const winners=s.players.filter(
+    p=>p.score===max
+   );
+
+   line('🏆 انتهت المواجهات!','#39ff88');
+   line(
+    winners.length>1?
+    'تعادل: '+winners.map(p=>p.name).join(' و '):
+    'ملك القناصين: '+winners[0].name,
+    '#facc15'
+   );
+
+   ranking();
+  }
+ }
+
+ async function refresh(){
+  if(!code||pending||polling)return;
+
+  polling=true;
+
+  try{
+   const next=await rpc('sniper_state',{
+    p_code:code
+   });
+
+   if(!pending){
+    state=next;
+    render();
+   }
+
+  }catch(e){
+   notice(e.message);
+  }finally{
+   polling=false;
+  }
+ }
+
+ setInterval(refresh,1000);
+
+})();
+</script>
 </body>
 </html>
