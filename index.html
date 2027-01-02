@@ -2245,5 +2245,409 @@ body.sniper-active main>p{
 
 })();
 </script>
+<style>
+#home #puzzleLaunch{
+ --accent:#facc15;
+ --shade:#283650;
+ grid-column:1/-1;
+ min-height:125px;
+}
+body.puzzle-active{
+ background:#09142a;
+}
+body.puzzle-active main>h1,
+body.puzzle-active main>p{
+ display:none;
+}
+#puzzlePanel{
+ background:#142542;
+ border:1px solid #facc15;
+ border-radius:24px;
+ padding:20px;
+ color:white;
+}
+#puzzlePanel[hidden],
+#puzzlePanel [hidden]{
+ display:none!important;
+}
+#puzzlePanel h2{
+ color:#facc15;
+ font-size:32px;
+}
+#puzzlePanel input{
+ background:#203858;
+ color:white;
+}
+#puzzlePanel button{
+ background:#facc15;
+ color:#172033;
+ font-weight:bold;
+ border-radius:14px;
+}
+#puzzlePanel button:disabled{
+ opacity:.45;
+}
+#pzTimer{
+ color:#facc15;
+ font-size:40px;
+ font-weight:bold;
+ padding:10px;
+}
+.pz-clue{
+ background:#233b60;
+ border-right:4px solid #facc15;
+ padding:15px;
+ margin:10px 0;
+ border-radius:12px;
+ line-height:1.6;
+}
+.pz-score{
+ background:#1c3457;
+ padding:12px;
+ border-radius:12px;
+ margin:8px 0;
+}
+</style>
+
+<script>
+(()=>{
+ const P=id=>document.getElementById(id);
+ const home=P('home');
+
+ if(!home||P('puzzleLaunch'))return;
+
+ const launch=document.createElement('button');
+ launch.id='puzzleLaunch';
+ launch.type='button';
+
+ const grid=home.querySelector('.sh-mode-grid');
+
+ if(grid){
+  launch.className='sh-mode';
+  launch.innerHTML=`
+   <span class="sh-mode-icon">🧩</span>
+   <strong class="sh-mode-name">لغز شنتر</strong>
+   <span class="sh-mode-desc">
+    اكتشف الحل من التلميحات
+   </span>
+  `;
+  grid.appendChild(launch);
+ }else{
+  launch.textContent='🧩 لغز شنتر';
+  launch.style.background='#facc15';
+  home.prepend(launch);
+ }
+
+ const panel=document.createElement('section');
+ panel.id='puzzlePanel';
+ panel.hidden=true;
+
+ panel.innerHTML=`
+  <h2>🧩 لغز شنتر</h2>
+
+  <div id="pzHome">
+   <p>كلما حللت اللغز أسرع ربحت أكثر!</p>
+   <input id="pzName" placeholder="اسم اللاعب"
+    maxlength="24">
+   <button id="pzCreate">إنشاء غرفة</button>
+   <input id="pzCode" placeholder="كود الغرفة"
+    maxlength="6" inputmode="numeric">
+   <button id="pzJoin">انضمام للغرفة</button>
+  </div>
+
+  <div id="pzGame" hidden>
+   <h3 id="pzRoom"></h3>
+   <div id="pzRound"></div>
+   <div id="pzTimer"></div>
+   <p id="pzReward" style="color:#facc15"></p>
+   <div id="pzClues"></div>
+   <div id="pzContent"></div>
+  </div>
+
+  <p id="pzNotice" style="color:#facc15"></p>
+
+  <button id="pzBack"
+   style="background:#263957;color:white">
+   العودة للرئيسية
+  </button>
+ `;
+
+ document.querySelector('main').appendChild(panel);
+
+ let code=null;
+ let state=null;
+ let pending=false;
+ let polling=false;
+ let lastView='';
+ let lastClues='';
+
+ launch.onclick=()=>{
+  home.style.display='none';
+  panel.hidden=false;
+  document.body.classList.add('puzzle-active');
+ };
+
+ P('pzBack').onclick=()=>location.reload();
+
+ function notice(t){
+  P('pzNotice').textContent=t;
+ }
+
+ function line(text,color){
+  const p=document.createElement('p');
+  p.textContent=text;
+  if(color)p.style.color=color;
+  P('pzContent').appendChild(p);
+  return p;
+ }
+
+ function button(text,fn,disabled=false){
+  const b=document.createElement('button');
+  b.textContent=text;
+  b.onclick=fn;
+  b.disabled=disabled;
+  P('pzContent').appendChild(b);
+  return b;
+ }
+
+ async function action(type,value={},joinCode=''){
+  if(pending)return;
+  pending=true;
+  notice('');
+
+  try{
+   await login();
+
+   code=await rpc('puzzle_action',{
+    p_action:type,
+    p_code:joinCode||code||'',
+    p_value:value
+   });
+
+   P('pzHome').hidden=true;
+   P('pzGame').hidden=false;
+
+  }catch(e){
+   notice(e.message);
+  }finally{
+   pending=false;
+   refresh();
+  }
+ }
+
+ P('pzCreate').onclick=()=>{
+  const name=P('pzName').value.trim();
+  if(!name)return notice('اكتب اسمك أولاً');
+
+  action('create',{nickname:name});
+ };
+
+ P('pzJoin').onclick=()=>{
+  const name=P('pzName').value.trim();
+  const room=P('pzCode').value.trim();
+
+  if(!name)return notice('اكتب اسمك أولاً');
+  if(!/^\d{6}$/.test(room))
+   return notice('أدخل كود الغرفة الصحيح');
+
+  action('join',{nickname:name},room);
+ };
+
+ function rank(){
+  const sorted=[...state.players].sort(
+   (a,b)=>b.score-a.score
+  );
+
+  sorted.forEach((p,i)=>{
+   const row=line(
+    `${i+1}. ${p.name} — ${p.score} نقطة`
+   );
+   row.className='pz-score';
+  });
+ }
+
+ function drawClues(){
+  const s=state;
+
+  if(s.stage!=='playing'){
+   P('pzClues').replaceChildren();
+   lastClues='';
+   return;
+  }
+
+  const key=s.round+'-'+s.clue_count;
+  if(key===lastClues)return;
+  lastClues=key;
+
+  P('pzClues').replaceChildren();
+
+  (s.clues||[]).forEach((clue,i)=>{
+   const item=document.createElement('div');
+   item.className='pz-clue';
+
+   const strong=document.createElement('strong');
+   strong.textContent='🔍 التلميح '+(i+1);
+
+   const text=document.createElement('p');
+   text.textContent=clue;
+
+   item.append(strong,text);
+   P('pzClues').appendChild(item);
+  });
+ }
+
+ function render(){
+  const s=state;
+  if(!s)return;
+
+  P('pzRoom').hidden=s.stage!=='waiting';
+  P('pzRoom').textContent='كود الغرفة: '+code;
+
+  P('pzRound').textContent=
+   s.stage==='playing'||s.stage==='result'?
+   `اللغز ${s.round+1} من ${s.total}`:'';
+
+  const seconds=s.deadline?
+   Math.max(0,Math.ceil(
+    (Date.parse(s.deadline)-
+     Date.parse(s.server_time))/1000
+   )):0;
+
+  P('pzTimer').textContent=
+   s.stage==='playing'?'⏳ '+seconds:'';
+
+  P('pzTimer').style.color=
+   seconds<=5?'#ff5555':'#facc15';
+
+  P('pzReward').textContent=
+   s.stage==='playing'?
+   (s.has_answered?
+    '✅ تم تسجيل إجابتك':
+    'قيمة الحل الآن: '+s.points_now+' نقطة'
+   ):'';
+
+  drawClues();
+
+  const key=[
+   s.stage,s.round,s.has_answered,
+   s.players.length
+  ].join('|');
+
+  if(key===lastView)return;
+  lastView=key;
+
+  P('pzContent').replaceChildren();
+
+  if(s.stage==='waiting'){
+
+   line('اللاعبون '+s.players.length+' / 5');
+
+   rank();
+
+   if(s.is_host){
+    button('ابدأ الألغاز 🧩',
+     ()=>action('start'),
+     s.players.length<2
+    );
+   }else{
+    line('بانتظار الليدر...');
+   }
+
+  }else if(s.stage==='playing'){
+
+   s.options.forEach((option,i)=>{
+    button(option,()=>action('answer',{
+     option:i+1,
+     round:s.round
+    }),s.has_answered);
+   });
+
+   if(s.has_answered)
+    line('بانتظار باقي اللاعبين','#facc15');
+
+  }else if(s.stage==='result'){
+
+   line('🧩 حل اللغز','#facc15');
+
+   line('✅ '+s.options[s.correct_option-1],
+    '#4ade80');
+
+   s.players.forEach(p=>{
+    const a=s.results.find(x=>x.id===p.id);
+
+    line(
+     p.name+' — '+(
+      a?
+       (a.correct?'✅ +'+a.points+' نقطة':
+        '❌ 0 نقطة'):
+       '⏳ لم يجب'
+     ),
+     a?.correct?'#4ade80':'#ff7777'
+    );
+   });
+
+   line('الترتيب الحالي');
+   rank();
+
+   if(s.is_host){
+    button(
+     s.round+1===s.total?
+      'عرض الترتيب النهائي 🏆':
+      'اللغز التالي',
+     ()=>action('next',{round:s.round})
+    );
+   }else{
+    line('بانتظار الليدر');
+   }
+
+  }else if(s.stage==='finished'){
+
+   const max=Math.max(
+    ...s.players.map(p=>p.score)
+   );
+
+   const winners=s.players.filter(
+    p=>p.score===max
+   );
+
+   line('🏆 انتهت المباراة','#facc15');
+
+   line(
+    winners.length>1?
+     'تعادل: '+winners.map(p=>p.name).join(' و '):
+     'ملك الألغاز: '+winners[0].name,
+    '#facc15'
+   );
+
+   rank();
+  }
+ }
+
+ async function refresh(){
+  if(!code||pending||polling)return;
+
+  polling=true;
+
+  try{
+   const next=await rpc('puzzle_state',{
+    p_code:code
+   });
+
+   if(!pending){
+    state=next;
+    render();
+   }
+
+  }catch(e){
+   notice(e.message);
+  }finally{
+   polling=false;
+  }
+ }
+
+ setInterval(refresh,1000);
+
+})();
+</script>
 </body>
 </html>
